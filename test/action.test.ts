@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { describe, it } from 'node:test';
 import { FLAGS } from '../scripts/lib/preflight.mjs';
@@ -106,13 +106,14 @@ describe('action.yml', () => {
   });
 });
 
-const readme = readFileSync(join(ROOT, 'README.md'), 'utf8').replace(/\r\n/g, '\n');
+const docs = readdirSync(join(ROOT, 'docs')).filter((file) => file.endsWith('.md')).map((file) => `docs/${file}`);
+const guides = ['README.md', ...docs].map((file) => readFileSync(join(ROOT, file), 'utf8').replace(/\r\n/g, '\n')).join('\n');
 const inputs = map(action.inputs, 'inputs');
 
-function section(heading: string): string {
-  const lines = readme.split('\n');
+function section(heading: string, file = 'README.md'): string {
+  const lines = readFileSync(join(ROOT, file), 'utf8').split(/\r?\n/);
   const start = lines.indexOf(`## ${heading}`);
-  assert.ok(start >= 0, `README has no "## ${heading}" section`);
+  assert.ok(start >= 0, `${file} has no "## ${heading}" section`);
   const end = lines.findIndex((line, index) => index > start && line.startsWith('## '));
   return lines.slice(start + 1, end < 0 ? undefined : end).join('\n');
 }
@@ -129,7 +130,7 @@ function tableRows(markdown: string): string[][] {
 
 const codeNames = (markdown: string) => tableRows(markdown).map((row) => /^`([\w-]+)`$/.exec(row[0] ?? '')?.[1]).filter((name): name is string => Boolean(name));
 
-describe('README', () => {
+describe('README and guides', () => {
   it('lists every input once in the inputs tables', () => {
     const names = codeNames(section('Inputs'));
     assert.deepEqual([...names].sort(), Object.keys(inputs).sort());
@@ -141,7 +142,7 @@ describe('README', () => {
   });
 
   it('lists every store input and output left out, once', () => {
-    const rows = tableRows(section('What it leaves to the store actions')).map((row) => row[0] ?? '');
+    const rows = tableRows(section('What it leaves to the store actions', 'docs/how-it-works.md')).map((row) => row[0] ?? '');
     const expected = Object.entries(EXCLUDED).flatMap(([store, { inputs: excludedInputs, outputs: excludedOutputs }]) => {
       const title = store[0]!.toUpperCase() + store.slice(1);
       return [...excludedInputs.map((name) => `${title} input \`${name}\``), ...excludedOutputs.map((name) => `${title} output \`${name}\``)];
@@ -151,7 +152,7 @@ describe('README', () => {
 
   it('names the pinned version and commit of every inner action', () => {
     const pins = readPins(source);
-    const rows = tableRows(section('Versions')).filter((row) => row[0]?.startsWith('['));
+    const rows = tableRows(section('What this release runs', 'docs/versions.md')).filter((row) => row[0]?.startsWith('['));
     assert.deepEqual(
       rows.map((row) => row.join(' | ')),
       pins.map((pin) => `[${pin.repository}](https://github.com/${pin.repository}) | ${pin.version} | \`${pin.ref}\``),
@@ -161,17 +162,17 @@ describe('README', () => {
     for (const pin of pins) assert.ok(newest.includes(pin.version.slice(1)), `the newest CHANGELOG entry does not name ${pin.repository} ${pin.version}`);
   });
 
-  it('uses only declared inputs and outputs in its examples', () => {
-    const blocks = [...readme.matchAll(/```yaml\n([\s\S]*?)```/g)].map((match) => match[1]!);
+  it('uses only declared inputs and outputs in its examples and in docs', () => {
+    const blocks = [...guides.matchAll(/```yaml\n([\s\S]*?)```/g)].map((match) => match[1]!);
     for (const block of blocks.filter((each) => !/uses: hamzahamidi\/publish-to-(chrome|firefox|edge)/.test(each) || each.includes('publish-to-extension-stores'))) {
-      for (const [, name] of block.matchAll(/^\s+((?:chrome|firefox|edge)-[\w-]+|dry-run):/gm)) assert.ok(inputs[name!], `README example uses undeclared input ${name}`);
+      for (const [, name] of block.matchAll(/^\s+((?:chrome|firefox|edge)-[\w-]+|dry-run):/gm)) assert.ok(inputs[name!], `an example uses undeclared input ${name}`);
     }
-    for (const [, name] of readme.matchAll(/steps\.stores\.outputs\.([\w-]+)/g)) assert.ok(outputs[name!], `README uses undeclared output ${name}`);
+    for (const [, name] of guides.matchAll(/steps\.stores\.outputs\.([\w-]+)/g)) assert.ok(outputs[name!], `a guide uses undeclared output ${name}`);
   });
 });
 
 describe('writing rules', () => {
-  const files = ['README.md', 'CHANGELOG.md', 'SECURITY.md', 'llms.txt', 'action.yml'];
+  const files = ['README.md', ...docs, 'CHANGELOG.md', 'SECURITY.md', 'llms.txt', 'action.yml'];
   const banned = /\b(ensur\w*|leverag\w*|comprehensive\w*|robust\w*|seamless\w*|optimi[sz]\w*|overall|ultimately|additionally|furthermore|moreover|untested|best effort|not verified)\b/i;
 
   for (const file of files) {
